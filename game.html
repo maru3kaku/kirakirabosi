@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BGMも鳴る！キラキラほしあつめゲーム</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: linear-gradient(to bottom, #111827, #312e81);
+            overflow: hidden;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            user-select: none;
+            touch-action: manipulation;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #ffffff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            z-index: 10;
+            pointer-events: none;
+        }
+        #score-box {
+            color: #fde047;
+            font-size: 32px;
+        }
+        .star {
+            position: absolute;
+            font-size: 50px;
+            cursor: pointer;
+            animation: pop 0.3s ease-out;
+            transition: transform 0.1s ease;
+        }
+        .star:active {
+            transform: scale(1.4);
+        }
+        @keyframes pop {
+            0% { transform: scale(0); }
+            100% { transform: scale(1); }
+        }
+        /* スタート画面と終了画面の共通スタイル */
+        .screen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(17, 24, 39, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 20;
+        }
+        .screen h1 {
+            font-size: 44px;
+            color: #fde047;
+            margin-bottom: 20px;
+            text-align: center;
+            text-shadow: 0 4px 8px rgba(0,0,0,0.5);
+        }
+        .big-btn {
+            padding: 20px 50px;
+            font-size: 28px;
+            font-weight: bold;
+            background-color: #22c55e;
+            color: white;
+            border: none;
+            border-radius: 40px;
+            cursor: pointer;
+            box-shadow: 0 6px 15px rgba(34, 197, 94, 0.4);
+            transition: transform 0.1s;
+        }
+        .big-btn:active {
+            transform: scale(0.95);
+        }
+        #game-over-screen {
+            display: none;
+        }
+        #final-score {
+            font-size: 32px;
+            margin-bottom: 30px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- UI（点数とタイマー） -->
+    <div id="ui-layer">
+        <div id="score-box">てんすう: <span id="score">0</span> てん</div>
+        <div id="timer-box">じかん: <span id="timer">30</span> びょう</div>
+    </div>
+
+    <!-- はじめのスタート画面 -->
+    <div id="start-screen" class="screen">
+        <h1>✨ キラキラ ほしあつめ ✨</h1>
+        <button id="start-btn" class="big-btn" onclick="startGame()">▶ スタートする</button>
+    </div>
+
+    <!-- おわりの画面 -->
+    <div id="game-over-screen" class="screen">
+        <h1>タイムアップ！</h1>
+        <div id="final-score"></div>
+        <button id="restart-btn" class="big-btn" onclick="startGame()">もういちど あそぶ</button>
+    </div>
+
+    <script>
+        let score = 0;
+        let timeLeft = 30;
+        let gameInterval;
+        let timerInterval;
+        let bgmInterval;
+        const emojis = ['⭐', '🌟', '✨', '🌈', '🍭'];
+        
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            // スマホや一部ブラウザの音制限を解除する
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        // クリック音（ピコーン！）
+        function playClickSound() {
+            initAudio();
+            const t = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(523.25, t); 
+            osc.frequency.exponentialRampToValueAtTime(1046.50, t + 0.1); 
+            
+            gain.gain.setValueAtTime(0.2, t); 
+            gain.gain.linearRampToValueAtTime(0, t + 0.15); 
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(t);
+            osc.stop(t + 0.15);
+        }
+
+        // 終了音（ファンファーレ）
+        function playFanfareSound() {
+            initAudio();
+            const t = audioCtx.currentTime;
+            const notes = [523.25, 659.25, 783.99, 1046.50]; 
+            notes.forEach((freq, index) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, t + index * 0.08);
+                
+                gain.gain.setValueAtTime(0, t);
+                gain.gain.linearRampToValueAtTime(0.2, t + index * 0.08 + 0.02);
+                gain.gain.linearRampToValueAtTime(0, t + 0.6);
+                
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(t);
+                osc.stop(t + 0.6);
+            });
+        }
+
+        // BGM再生
+        function startBGM() {
+            initAudio();
+            const c4 = 261.63, d4 = 293.66, e4 = 329.63, f4 = 349.23, g4 = 392.00, a4 = 440.00, b4 = 493.88, c5 = 523.25;
+            const melody = [
+                e4, g4, c5, g4, a4, c5, a4, g4,
+                f4, a4, g4, e4, d4, e4, f4, g4,
+                e4, g4, c5, g4, a4, c5, a4, g4,
+                f4, c5, b4, a4, g4, b4, c5, c5
+            ];
+            
+            let noteIndex = 0;
+            const noteDuration = 0.25;
+
+            // すでに動いているBGMがあれば一度クリア
+            if (bgmInterval) clearInterval(bgmInterval);
+
+            bgmInterval = setInterval(() => {
+                if (timeLeft <= 0) return;
+
+                const t = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = 'triangle'; 
+                osc.frequency.setValueAtTime(melody[noteIndex], t);
+
+                gain.gain.setValueAtTime(0.06, t);
+                gain.gain.linearRampToValueAtTime(0, t + noteDuration - 0.02);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                osc.start(t);
+                osc.stop(t + noteDuration);
+
+                noteIndex = (noteIndex + 1) % melody.length;
+            }, noteDuration * 1000);
+        }
+
+        function startGame() {
+            // ボタンを押した瞬間に音の準備を完了させる
+            initAudio();
+
+            score = 0;
+            timeLeft = 30;
+            document.getElementById('score').innerText = score;
+            document.getElementById('timer').innerText = timeLeft;
+            
+            // 画面の非表示・表示
+            document.getElementById('start-screen').style.display = 'none';
+            document.getElementById('game-over-screen').style.display = 'none';
+            
+            // 残っている星を消す
+            document.querySelectorAll('.star').forEach(star => star.remove());
+
+            // インターバルをクリアして再設定
+            if (gameInterval) clearInterval(gameInterval);
+            if (timerInterval) clearInterval(timerInterval);
+
+            gameInterval = setInterval(createStar, 800);
+            timerInterval = setInterval(updateTimer, 1000);
+            
+            startBGM(); 
+            createStar();
+        }
+
+        function createStar() {
+            if (timeLeft <= 0) return;
+
+            const star = document.createElement('div');
+            star.className = 'star';
+            star.innerText = emojis[Math.floor(Math.random() * emojis.length)];
+
+            const x = Math.random() * (window.innerWidth - 80);
+            const y = Math.random() * (window.innerHeight - 120) + 60;
+            star.style.left = `${x}px`;
+            star.style.top = `${y}px`;
+
+            // タッチとクリックの両方に対応
+            star.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                playClickSound();
+                score += 10;
+                document.getElementById('score').innerText = score;
+                star.remove();
+            });
+
+            document.body.appendChild(star);
+
+            setTimeout(() => {
+                if (star.parentNode) {
+                    star.remove();
+                }
+            }, 2500);
+        }
+
+        function updateTimer() {
+            timeLeft--;
+            document.getElementById('timer').innerText = timeLeft;
+
+            if (timeLeft <= 0) {
+                clearInterval(gameInterval);
+                clearInterval(timerInterval);
+                clearInterval(bgmInterval); 
+                endGame();
+            }
+        }
+
+        function endGame() {
+            playFanfareSound();
+            document.getElementById('final-score').innerText = `あなたの てんすうは 【 ${score} てん 】 でした！`;
+            document.getElementById('game-over-screen').style.display = 'flex';
+        }
+    </script>
+</body>
+</html>
+
+
+
